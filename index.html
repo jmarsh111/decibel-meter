@@ -1,0 +1,229 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>Decibel Meter</title>
+<meta name="theme-color" content="#12161c">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="dB Meter">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="apple-touch-icon.png">
+<link rel="icon" href="icon-192.png">
+<style>
+  :root{
+    --bg:#12161c; --panel:#1b2129; --line:#2a323d; --fg:#eef1f4; --muted:#8b96a3;
+    --ok:#4cc38a; --warn:#ffb020; --bad:#ff5a4f;
+    --mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+    --sans: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  }
+  *{box-sizing:border-box}
+  html,body{height:100%;margin:0}
+  body{background:var(--bg);color:var(--fg);font-family:var(--sans);
+    padding:max(16px,env(safe-area-inset-top)) max(16px,env(safe-area-inset-right)) max(16px,env(safe-area-inset-bottom)) max(16px,env(safe-area-inset-left));
+    display:flex;flex-direction:column;gap:16px;max-width:520px;margin:0 auto;
+    -webkit-user-select:none;user-select:none}
+  header{display:flex;justify-content:space-between;align-items:center}
+  header h1{font-size:15px;font-weight:600;letter-spacing:.08em;text-transform:uppercase;margin:0;color:var(--muted)}
+  .status{font-size:13px;color:var(--muted);display:flex;align-items:center;gap:6px}
+  .dot{width:8px;height:8px;border-radius:50%;background:var(--muted)}
+  .on .dot{background:var(--bad);animation:blink 1.2s infinite}
+  @keyframes blink{50%{opacity:.3}}
+  .readout{background:var(--panel);border:1px solid var(--line);border-radius:20px;padding:24px 16px 16px;text-align:center}
+  .big{font-family:var(--mono);font-size:min(30vw,150px);font-weight:700;line-height:1;font-variant-numeric:tabular-nums;letter-spacing:-.04em}
+  .unit{font-size:22px;color:var(--muted);margin-top:4px}
+  .label{display:inline-block;margin-top:12px;padding:6px 14px;border-radius:999px;font-size:15px;font-weight:600;background:var(--line)}
+  .bar{height:14px;border-radius:7px;background:var(--line);overflow:hidden;margin-top:18px;position:relative}
+  .bar i{position:absolute;inset:0 auto 0 0;width:0;border-radius:7px;transition:width .1s linear}
+  .scale{display:flex;justify-content:space-between;font-family:var(--mono);font-size:11px;color:var(--muted);margin-top:4px}
+  canvas{width:100%;height:90px;display:block;margin-top:14px}
+  .stats{display:grid;grid-template-columns:repeat(3,1fr);gap:10px}
+  .stat{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:12px 8px;text-align:center}
+  .stat b{display:block;font-family:var(--mono);font-size:28px;font-variant-numeric:tabular-nums}
+  .stat span{font-size:12px;color:var(--muted);text-transform:uppercase;letter-spacing:.08em}
+  .row{display:flex;gap:10px}
+  button{font:inherit;color:var(--fg);background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:16px;font-size:17px;font-weight:600;flex:1;cursor:pointer}
+  button:active{transform:scale(.98)}
+  button:focus-visible{outline:2px solid var(--warn);outline-offset:2px}
+  #go{background:var(--ok);color:#06210f;border-color:transparent;font-size:20px}
+  #go.stop{background:var(--bad);color:#2a0705}
+  .cal{background:var(--panel);border:1px solid var(--line);border-radius:14px;padding:12px 14px;display:flex;align-items:center;gap:10px}
+  .cal .t{flex:1;font-size:14px;color:var(--muted)}
+  .cal .t strong{color:var(--fg);font-family:var(--mono)}
+  .cal button{flex:0 0 48px;padding:10px 0;font-size:22px}
+  .msg{font-size:14px;color:var(--warn);text-align:center;min-height:1em}
+  .foot{font-size:12px;color:var(--muted);text-align:center;line-height:1.5}
+</style>
+</head>
+<body>
+<header>
+  <h1>Decibel Meter</h1>
+  <div class="status" id="status"><span class="dot"></span><span id="statusText">Off</span></div>
+</header>
+
+<section class="readout">
+  <div class="big" id="db">--</div>
+  <div class="unit">dB</div>
+  <div class="label" id="label">Tap Start to measure</div>
+  <div class="bar"><i id="fill"></i></div>
+  <div class="scale"><span>30</span><span>60</span><span>85</span><span>110</span></div>
+  <canvas id="graph"></canvas>
+</section>
+
+<section class="stats">
+  <div class="stat"><b id="min">--</b><span>Min</span></div>
+  <div class="stat"><b id="avg">--</b><span>Average</span></div>
+  <div class="stat"><b id="max">--</b><span>Max</span></div>
+</section>
+
+<div class="row">
+  <button id="go">Start</button>
+  <button id="reset" style="flex:0 0 32%">Reset</button>
+</div>
+
+<div class="cal">
+  <button id="calDown" aria-label="Lower reading by 1 dB">−</button>
+  <div class="t">Calibration <strong id="calVal">0</strong> dB<br>Adjust if readings look high or low</div>
+  <button id="calUp" aria-label="Raise reading by 1 dB">+</button>
+</div>
+
+<div class="msg" id="msg"></div>
+<div class="foot">Phone microphones give approximate readings, usually within a few dB.<br>Above 85 dB for long periods can damage hearing.</div>
+
+<script>
+(() => {
+  const BASE = 100;            // maps phone mic full-scale to roughly real-world dB
+  const $ = id => document.getElementById(id);
+  let cal = 0;
+  try { cal = parseInt(localStorage.getItem('dbcal') || '0', 10) || 0; } catch (e) {}
+  $('calVal').textContent = (cal > 0 ? '+' : '') + cal;
+
+  let ctx, analyser, stream, buf, raf, wake;
+  let running = false, smooth = null;
+  let min = Infinity, max = -Infinity, sumPow = 0, n = 0;
+  const hist = [];
+  const HIST_N = 150;
+
+  function category(d){
+    if (d < 40) return ['Very quiet', 'var(--ok)'];
+    if (d < 60) return ['Quiet', 'var(--ok)'];
+    if (d < 75) return ['Normal talking', 'var(--ok)'];
+    if (d < 85) return ['Loud', 'var(--warn)'];
+    if (d < 100) return ['Very loud – hearing risk', 'var(--bad)'];
+    return ['Dangerous', 'var(--bad)'];
+  }
+
+  function fmt(v){ return isFinite(v) ? Math.round(v) : '--'; }
+
+  async function start(){
+    $('msg').textContent = '';
+    try {
+      stream = await navigator.mediaDevices.getUserMedia({audio:{echoCancellation:false,noiseSuppression:false,autoGainControl:false}});
+    } catch (e) {
+      $('msg').textContent = 'Microphone access was blocked. Allow the microphone for this app in your phone settings, then tap Start again.';
+      return;
+    }
+    ctx = new (window.AudioContext || window.webkitAudioContext)();
+    if (ctx.state === 'suspended') await ctx.resume();
+    const src = ctx.createMediaStreamSource(stream);
+    analyser = ctx.createAnalyser();
+    analyser.fftSize = 2048;
+    buf = new Float32Array(analyser.fftSize);
+    src.connect(analyser);
+    running = true;
+    $('go').textContent = 'Stop'; $('go').classList.add('stop');
+    $('status').classList.add('on'); $('statusText').textContent = 'Listening';
+    try { wake = await navigator.wakeLock.request('screen'); } catch (e) {}
+    loop();
+  }
+
+  function stop(){
+    running = false;
+    cancelAnimationFrame(raf);
+    if (stream) stream.getTracks().forEach(t => t.stop());
+    if (ctx) ctx.close();
+    try { wake && wake.release(); } catch (e) {}
+    $('go').textContent = 'Start'; $('go').classList.remove('stop');
+    $('status').classList.remove('on'); $('statusText').textContent = 'Off';
+  }
+
+  let lastStat = 0;
+  function loop(){
+    if (!running) return;
+    analyser.getFloatTimeDomainData(buf);
+    let s = 0;
+    for (let i = 0; i < buf.length; i++) s += buf[i]*buf[i];
+    const rms = Math.sqrt(s / buf.length);
+    let d = 20*Math.log10(Math.max(rms, 1e-8)) + BASE + cal;
+    d = Math.max(0, Math.min(130, d));
+    smooth = smooth === null ? d : smooth*0.8 + d*0.2;   // ~ "fast" meter response
+    const v = smooth;
+
+    $('db').textContent = Math.round(v);
+    const [txt, col] = category(v);
+    const lab = $('label'); lab.textContent = txt; lab.style.background = col; lab.style.color = '#0b0e12';
+    const pct = Math.max(0, Math.min(100, (v-30)/80*100));
+    $('fill').style.width = pct + '%'; $('fill').style.background = col;
+
+    const now = performance.now();
+    if (now - lastStat > 100) {
+      lastStat = now;
+      min = Math.min(min, v); max = Math.max(max, v);
+      sumPow += Math.pow(10, v/10); n++;
+      $('min').textContent = fmt(min); $('max').textContent = fmt(max);
+      $('avg').textContent = fmt(10*Math.log10(sumPow/n));
+      hist.push(v); if (hist.length > HIST_N) hist.shift();
+      draw();
+    }
+    raf = requestAnimationFrame(loop);
+  }
+
+  function draw(){
+    const c = $('graph'), dpr = window.devicePixelRatio || 1;
+    const w = c.clientWidth, h = c.clientHeight;
+    if (c.width !== w*dpr) { c.width = w*dpr; c.height = h*dpr; }
+    const g = c.getContext('2d'); g.setTransform(dpr,0,0,dpr,0,0);
+    g.clearRect(0,0,w,h);
+    const y = v => h - (Math.max(30,Math.min(110,v))-30)/80*h;
+    g.strokeStyle = '#2a323d'; g.lineWidth = 1; g.setLineDash([3,4]);
+    [60,85].forEach(t => { g.beginPath(); g.moveTo(0,y(t)); g.lineTo(w,y(t)); g.stroke(); });
+    g.setLineDash([]);
+    if (hist.length < 2) return;
+    const step = w/(HIST_N-1), x0 = w - (hist.length-1)*step;
+    g.beginPath(); g.moveTo(x0, h);
+    hist.forEach((v,i) => g.lineTo(x0+i*step, y(v)));
+    g.lineTo(w, h); g.closePath();
+    g.fillStyle = 'rgba(255,176,32,.15)'; g.fill();
+    g.beginPath();
+    hist.forEach((v,i) => i ? g.lineTo(x0+i*step, y(v)) : g.moveTo(x0, y(v)));
+    g.strokeStyle = '#ffb020'; g.lineWidth = 2; g.stroke();
+  }
+
+  function reset(){
+    min = Infinity; max = -Infinity; sumPow = 0; n = 0; hist.length = 0;
+    ['min','avg','max'].forEach(k => $(k).textContent = '--');
+    draw();
+  }
+
+  function setCal(d){
+    cal = Math.max(-30, Math.min(30, cal + d));
+    $('calVal').textContent = (cal > 0 ? '+' : '') + cal;
+    try { localStorage.setItem('dbcal', String(cal)); } catch (e) {}
+  }
+
+  $('go').onclick = () => running ? stop() : start();
+  $('reset').onclick = reset;
+  $('calUp').onclick = () => setCal(1);
+  $('calDown').onclick = () => setCal(-1);
+  document.addEventListener('visibilitychange', async () => {
+    if (running && document.visibilityState === 'visible') {
+      try { wake = await navigator.wakeLock.request('screen'); } catch (e) {}
+    }
+  });
+  if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(()=>{});
+})();
+</script>
+</body>
+</html>
